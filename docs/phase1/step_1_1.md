@@ -40,16 +40,22 @@ python3 scripts/check_vinbigdata_train_csv.py "$HOME/datasets/vinbigdata/train.c
 
 | 항목 | 기록 |
 | --- | --- |
-| 실행 날짜 | |
-| CSV SHA-256 | |
-| 실제 행 수 / 고유 이미지 수 | |
-| 실제 판독자 수 분포 | |
-| 판정 | 사용자 확인 대기 |
-| 시행착오와 수정 사항 | 첫 실행에서 스크립트 2행의 불필요한 `+`로 `SyntaxError`가 발생했다. 코드와 문서에 남은 패치 표시를 제거했다. |
+| 결과 확인일 | 2026-12-09 (KST) |
+| CSV SHA-256 | `d3c52e5b96a73b9263e535ee803dde7fd053e4c8c6a50faf6b00f7dd8f5e2a80` |
+| 실제 행 수 / 고유 이미지 수 | 67,914행 / 15,000장 |
+| 실제 판독자 수 분포 | 15,000장 모두 이미지당 3명. 전체 고유 판독자 ID 17개 |
+| 관측 클래스 | 0–13 이상 소견 14종 및 14 `No finding` |
+| 판정 | 사용자 WSL 직접 실행 결과 `Step 1-1: PASS` |
 
-사용자가 `PASS` 출력과 원본 출처를 확인한 뒤 이 기록을 채운다. `REVIEW REQUIRED`가 나오면 출력의 이슈 수와 첫 CSV 줄 번호를 확인하고 원본은 보존한다.
+### 시행착오와 수정 사항
 
-확인 후 [chest-xray-training](https://github.com/GitHaewon/chest-xray-training)에 점검 코드와 기록 문서를 단계별로 올린다. 원본 주석 CSV와 이미지는 작업 트리 밖에 보관한다.
+- 스크립트 2행의 패치 표시로 `SyntaxError`가 발생했다. 스크립트와 기록 문서에서 잔여 표시를 제거했다.
+- 입력 경로에 CSV가 없었고, 브라우저에서 `train.zip`을 선택했을 때 119 GB 이미지 다운로드가 시작됐다. Kaggle CLI에 `-f train.csv`를 지정해 주석 파일 한 개만 받았다.
+- WSL에서 CLI 명령을 찾을 수 없어 전용 가상환경을 만들었다. `kaggle==2.2.5` 설치 후 로그인 시 `six`가 누락됐다는 오류가 발생해 같은 환경에 `six`를 추가하고 브라우저 인증을 마쳤다.
+
+`REVIEW REQUIRED`가 나오면 출력의 이슈 수와 첫 CSV 줄 번호를 확인하고 원본은 보존한다.
+
+원본 주석 CSV와 이미지는 Git 작업 트리 밖에 보관했다. 검증에는 원본 `train.csv`만 사용했다.
 
 ## Phase 1에서 이어갈 분석
 

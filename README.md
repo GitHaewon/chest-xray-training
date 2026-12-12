@@ -33,7 +33,7 @@ Codex로 코드를 구현하고, 개발자가 각 단계의 명령 실행과 결
 | 0-3. Python 및 GPU 환경 구성 | 기존 `~/gpu-env`의 PyTorch에서 RTX 4090 CUDA 연산 성공 |
 | 0-4. 프로젝트 초기 구성 | 초기 디렉터리와 `.gitignore` 반영 및 로컬에서 검증 |
 
-현재는 Phase 0을 진행 중이며, 이 문서는 구현 계획 초안입니다. 모델 성능과 시연 링크는 검증과 배포 후 기록합니다.
+현재는 Phase 1의 데이터 탐색을 진행 중입니다. [Step 1-1](docs/phase1/step_1_1.md)에서 VinBigData 원본 주석 CSV의 구조를 검증했고, [Step 1-2](docs/phase1/step_1_2.md)에서 14종의 이상 소견과 `No finding`의 분포를 확인했습니다. [Step 1-3](docs/phase1/step_1_3.md)의 소견 동시 출현 집계를 검증했고, [Step 1-4](docs/phase1/step_1_4.md)에서 이상 소견 박스의 크기와 종횡비를 비교했습니다. [Step 1-5](docs/phase1/step_1_5.md)에서는 원본 해상도로 정규화한 박스의 위치와 면적을 확인했습니다. [Step 1-6](docs/phase1/step_1_6.md)에서는 판독자 간 소견과 박스 일치도를 집계했습니다. [Step 1-7](docs/phase1/step_1_7.md)의 원본 DICOM 표본 32장 자동 검사를 통과했고, 확인한 수치와 후속 데이터 설계 근거를 [Phase 1 종합](docs/phase1/step_1_8.md)에 정리했습니다. 모델 성능과 시연 링크는 검증과 배포 후 기록합니다.
 
 ## 저장소 구조
 
