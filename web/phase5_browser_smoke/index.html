@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Step 5-5B 브라우저 추론 검증</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <p class="model">YOLO26s · FP32 · 640×640</p>
+        <h1>브라우저 추론 검증</h1>
+        <p class="subtitle">합성 입력의 WebGPU 출력과 WSL RTX 4090 CUDA 기준을 비교합니다.</p>
+      </div>
+      <button id="start" type="button">검증 시작</button>
+    </header>
+
+    <p id="status" class="status" data-state="idle" role="status" aria-live="polite">검증 대기</p>
+
+    <div class="overview">
+      <section class="panel" aria-labelledby="results-heading">
+        <h2 id="results-heading">동등성 검증</h2>
+        <dl>
+          <div><dt>원시 출력</dt><dd id="raw-check">—</dd></div>
+          <div><dt>박스 최대 오차 / 허용값</dt><dd id="box-error">—</dd></div>
+          <div><dt>점수 최대 오차 / 허용값</dt><dd id="score-error">—</dd></div>
+          <div><dt>합성 NMS·좌표 복원</dt><dd id="postprocess-check">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel" aria-labelledby="runtime-heading">
+        <h2 id="runtime-heading">실행 환경</h2>
+        <dl>
+          <div><dt>실행 공급자</dt><dd id="provider">—</dd></div>
+        </dl>
+        <pre id="adapter" aria-label="브라우저 GPU 어댑터 정보">—</pre>
+        <p class="note" id="adapter-note">—</p>
+      </section>
+    </div>
+
+    <section class="panel timings" aria-labelledby="timing-heading">
+      <h2 id="timing-heading">로딩 및 추론 시간</h2>
+      <dl class="metrics">
+        <div><dt>ONNX 파일</dt><dd id="size">—</dd></div>
+        <div><dt>ONNX 로딩·해시</dt><dd id="download">—</dd></div>
+        <div><dt>세션 초기화</dt><dd id="session">—</dd></div>
+        <div><dt>추론 중앙값</dt><dd id="median">—</dd></div>
+        <div><dt>추론 p95</dt><dd id="p95">—</dd></div>
+      </dl>
+      <p class="note">워밍업 5회 후 합성 추론 20회. 입출력 전송을 포함하며 영상 전처리, NMS, 그리기는 제외합니다.</p>
+    </section>
+
+    <section class="panel local-image" aria-labelledby="image-heading">
+      <div class="image-header">
+        <div>
+          <h2 id="image-heading">로컬 영상 검출</h2>
+          <p class="note">이미지는 이 브라우저에서 처리합니다.</p>
+        </div>
+        <label for="file">PNG 또는 JPEG 선택</label>
+        <input type="file" id="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" disabled>
+      </div>
+      <p id="image-result" class="note" role="status" aria-live="polite"></p>
+      <div class="preview-frame">
+        <p id="empty-preview">검증을 통과한 뒤 영상을 선택하세요.</p>
+        <canvas id="preview" aria-label="선택한 영상과 검출 박스" role="img" hidden></canvas>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

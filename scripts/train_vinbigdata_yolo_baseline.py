@@ -108,16 +108,27 @@ def audit_dataset(args):
     subprocess.run([str(args.qa_python), str(REPO_ROOT / "scripts/acquire_vinbigdata_dicoms.py"),
                     "--dataset-dir", str(args.dataset_dir), "--output-dir", str(root), "--verify-only"],
                    check=True)
+    return audit_train_validation_labels(args.data)
+
+
+def audit_train_validation_labels(data_path):
+    root = data_path.parent
+    if yaml.safe_load(data_path.read_text(encoding="utf-8")) != dataset_config(root):
+        raise ReviewRequired(f"{data_path}: expected the fixed Train/Validation paths and 14 classes.")
     selection_path = root / "selection.json"
     selection = read_json(selection_path)
     adjusted_ids = {row["image_id"] for row in selection["splits"]["validation"]["adjustment"]["added"]}
     distribution = root / "class_distribution.csv"
+    if sha256_file(distribution) != selection["lists_sha256"][distribution.name]:
+        raise ReviewRequired(f"{distribution}: differs from the fixed selection.")
     counts = {(row["split"], int(row["class_id"])): row for _, row in csv_rows(
         distribution, ("split", "class_id", "images_with_boxes", "fused_boxes", "single_reader_boxes")
     )}
     labels, summary = {}, {}
     for disk_split, (source_split, expected_size) in SPLITS.items():
         manifest = root / f"{source_split}_manifest.csv"
+        if sha256_file(manifest) != selection["lists_sha256"][manifest.name]:
+            raise ReviewRequired(f"{manifest}: differs from the fixed selection.")
         entries = {row["image_id"]: row for _, row in csv_rows(manifest, ("image_id", "is_normal", "fused_box_count"))}
         if len(entries) != expected_size:
             raise ReviewRequired(f"{source_split}: expected {expected_size} selected IDs.")
@@ -148,7 +159,7 @@ def audit_dataset(args):
     if len(pneumothorax) != 3 or pneumothorax.keys() != adjusted_ids:
         raise ReviewRequired("Validation must contain real class-12 YOLO boxes for exactly the three adjusted IDs.")
     summary["validation"]["pneumothorax"] = pneumothorax
-    return labels, {"source_data": str(args.data), "data_yaml_sha256": sha256_file(args.data),
+    return labels, {"source_data": str(data_path), "data_yaml_sha256": sha256_file(data_path),
                     "selection_sha256": sha256_file(selection_path), "step_3_5": summary}
 
 
@@ -243,19 +254,26 @@ def transform_tree(transform):
     return result
 
 
-def training_results(run, expected_data, variant="baseline"):
+def verify_training_args(run, expected_data, expected_options):
     saved = yaml.safe_load((run / "args.yaml").read_text(encoding="utf-8"))
-    for key, expected in {**training_options(variant), "data": str(expected_data)}.items():
-        actual = saved.get(key)
+    for key, expected in {**expected_options, "data": str(expected_data)}.items():
+        actual = saved[key]
         if key == "device":
             if str(actual) not in ("0", DEVICE):
                 raise ReviewRequired(f"args.yaml device differs: {actual!r}.")
         elif actual != expected:
             raise ReviewRequired(f"args.yaml {key} differs: expected {expected!r}, found {actual!r}.")
+
+
+def training_results(run, expected_data, variant="baseline", *, expected_options=None):
+    if expected_options is None:
+        expected_options = training_options(variant)
+    verify_training_args(run, expected_data, expected_options)
     with (run / "results.csv").open(encoding="utf-8-sig", newline="") as source:
         rows = [{key.strip(): value.strip() for key, value in row.items()} for row in csv.DictReader(source, strict=True)]
-    if [int(row["epoch"]) for row in rows] != list(range(1, TRAINING["epochs"] + 1)):
-        raise ReviewRequired("results.csv must contain completed epochs 1 through 60.")
+    epochs = expected_options["epochs"]
+    if [int(row["epoch"]) for row in rows] != list(range(1, epochs + 1)):
+        raise ReviewRequired(f"results.csv must contain completed epochs 1 through {epochs}.")
     for row in rows:
         if any(not 0 <= float(row[key]) <= 1 for key in METRIC_COLUMNS):
             raise ReviewRequired(f"Epoch {row['epoch']} has an invalid Validation metric.")
@@ -279,7 +297,8 @@ def validate_best(yolo, run, data, labels, record):
     return summary
 
 
-def evaluate_checkpoint(yolo, checkpoint, data, expected, settings, selection_fitness):
+def evaluate_checkpoint(yolo, checkpoint, data, expected, settings, selection_fitness, *,
+                        validation_check=None, image_directory=None):
     images, boxes = counts_by_class(expected)
     best = yolo(str(checkpoint), task="detect")
     if best.names != CLASS_MAP:
@@ -293,10 +312,12 @@ def evaluate_checkpoint(yolo, checkpoint, data, expected, settings, selection_fi
     def check_loader_start(validator):
         if str(validator.device) != DEVICE or validator.args.split != split or validator.args.quantize is not None:
             raise ReviewRequired(f"best.pt evaluation must use {split}, cuda:0 and FP32.")
-        check_loader(validator.dataloader.dataset, expected, data.parent / "images" / split)
+        check_loader(validator.dataloader.dataset, expected, image_directory or data.parent / "images" / split)
 
     def record_seen(validator):
         nonlocal seen
+        if validation_check is not None:
+            validation_check(validator)
         seen = validator.seen
 
     best.add_callback("on_val_start", check_loader_start)

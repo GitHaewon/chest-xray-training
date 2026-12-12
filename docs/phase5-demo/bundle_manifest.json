@@ -1,0 +1,65 @@
+{
+  "execution_provider": "webgpu",
+  "files": {
+    "NOTICE.txt": {
+      "bytes": 644,
+      "sha256": "ea92d8f3a29eba610eaf0fd84566163d854536a38af32fb5ab743e01d93abd65"
+    },
+    "app.mjs": {
+      "bytes": 17297,
+      "sha256": "d0b4e94fec822bc29d88e45675b42cda52d464c38e65896bc8172968aefe1723"
+    },
+    "index.html": {
+      "bytes": 3328,
+      "sha256": "19dbd027997a2a3d5cc21ae1770b2cb94386938244db077520e7e3d58240e795"
+    },
+    "postprocess.mjs": {
+      "bytes": 5908,
+      "sha256": "4f639a6b53dee667342a15c3504330d65b95d4f658068c5493a311ac739f9f13"
+    },
+    "smoke.json": {
+      "bytes": 3179,
+      "sha256": "d2e4a5ce6d4300c3d4b7c8e8b22ecf1ac57394e53957ed1bd248bea37b576b20"
+    },
+    "styles.css": {
+      "bytes": 3916,
+      "sha256": "8be4dfc82cede31d75094e121e32bb8ff6a8109a2b0744440ef027c8f2607c77"
+    },
+    "synthetic_cuda_output.f32": {
+      "bytes": 604800,
+      "sha256": "7798572b16f1d0d1595b12bf88108a263d1955bb73c94156ad6369a3f486160a"
+    },
+    "synthetic_input.f32": {
+      "bytes": 4915200,
+      "sha256": "86e8a348bf67699bf726ef20a024c275d027ddb6e8a2def6ea01344217dac2df"
+    },
+    "vendor/LICENSE": {
+      "bytes": 1073,
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    "vendor/ThirdPartyNotices.txt": {
+      "bytes": 325054,
+      "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+    },
+    "vendor/ort-wasm-simd-threaded.asyncify.mjs": {
+      "bytes": 47389,
+      "sha256": "8c66e9204e20b27147694b86d303764e085838218d6ecb45004b87f2b8b5d474"
+    },
+    "vendor/ort-wasm-simd-threaded.asyncify.wasm": {
+      "bytes": 23678474,
+      "sha256": "66fe6d69b8835a9af0cde19533bafb09c71418bccf7c095d8c3c78f5800b01e8"
+    },
+    "vendor/ort.webgpu.min.mjs": {
+      "bytes": 67191,
+      "sha256": "2f68c908217ea48ff5b4c10e438a352844c6fb4b4a22a16b4b90f85f2ee3a38a"
+    },
+    "yolo26s_640_fp32.onnx": {
+      "bytes": 38130173,
+      "sha256": "381d859b536ca7c48cc9e660ebdd7f02b4c4a80ffd02d2692b0938c11af24986"
+    }
+  },
+  "onnx": "yolo26s_640_fp32.onnx",
+  "onnxruntime_web": "1.26.0",
+  "schema": 1,
+  "site_path": "phase5-demo/"
+}

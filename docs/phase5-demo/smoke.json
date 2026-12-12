@@ -1,0 +1,168 @@
+{
+  "classes": [
+    {
+      "id": 0,
+      "name": "Aortic enlargement"
+    },
+    {
+      "id": 1,
+      "name": "Atelectasis"
+    },
+    {
+      "id": 2,
+      "name": "Calcification"
+    },
+    {
+      "id": 3,
+      "name": "Cardiomegaly"
+    },
+    {
+      "id": 4,
+      "name": "Consolidation"
+    },
+    {
+      "id": 5,
+      "name": "ILD"
+    },
+    {
+      "id": 6,
+      "name": "Infiltration"
+    },
+    {
+      "id": 7,
+      "name": "Lung Opacity"
+    },
+    {
+      "id": 8,
+      "name": "Nodule/Mass"
+    },
+    {
+      "id": 9,
+      "name": "Other lesion"
+    },
+    {
+      "id": 10,
+      "name": "Pleural effusion"
+    },
+    {
+      "id": 11,
+      "name": "Pleural thickening"
+    },
+    {
+      "id": 12,
+      "name": "Pneumothorax"
+    },
+    {
+      "id": 13,
+      "name": "Pulmonary fibrosis"
+    }
+  ],
+  "cuda_reference": {
+    "cuda_conv_profiled": true,
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "onnxruntime": "1.26.0",
+    "provider": "CUDAExecutionProvider",
+    "tf32": false
+  },
+  "input": {
+    "axes": [
+      "batch",
+      "channel",
+      "y",
+      "x"
+    ],
+    "channel_order": "RGB",
+    "dtype": "FLOAT",
+    "name": "images",
+    "shape": [
+      1,
+      3,
+      640,
+      640
+    ],
+    "value_range": [
+      0.0,
+      1.0
+    ]
+  },
+  "letterbox": {
+    "fill": 0,
+    "grayscale": "BT.601",
+    "rounding": "half-to-even"
+  },
+  "model": {
+    "bytes": 38130173,
+    "file": "yolo26s_640_fp32.onnx",
+    "name": "yolo26s",
+    "opsets": {
+      "": 17
+    },
+    "seed": 42,
+    "sha256": "381d859b536ca7c48cc9e660ebdd7f02b4c4a80ffd02d2692b0938c11af24986"
+  },
+  "nms": {
+    "class_aware": true,
+    "conf": 0.001,
+    "head": "one-to-many",
+    "iou": 0.7,
+    "max_det": 300,
+    "multi_label": true,
+    "nms": null,
+    "precision": "FP32",
+    "rect": false,
+    "tf32": false
+  },
+  "output": {
+    "axes": [
+      "batch",
+      "attribute",
+      "candidate"
+    ],
+    "box_columns": [
+      "center_x",
+      "center_y",
+      "width",
+      "height"
+    ],
+    "box_units": "640\u00d7640 input pixels",
+    "candidate_order": "stride 8, 16, 32 in that order, row-major y then x at each stride",
+    "class_score_slice": [
+      4,
+      18
+    ],
+    "class_score_type": "sigmoid, no objectness column",
+    "dtype": "FLOAT",
+    "name": "output0",
+    "shape": [
+      1,
+      18,
+      8400
+    ]
+  },
+  "runtime": {
+    "provider": "webgpu",
+    "version": "1.26.0"
+  },
+  "schema": 1,
+  "step_5_5a": {
+    "export_sha256": "21436b8d1a445d506988c515c94287cd08b486ba3978e2994d96dd0bf9bb8c52",
+    "verification_sha256": "75e4f5b36df2cb1ababd21a19f623f19def0a79cbfbe5285bed20db690923ecf"
+  },
+  "synthetic_input": {
+    "bytes": 4915200,
+    "file": "synthetic_input.f32",
+    "format": "float32-le",
+    "sha256": "86e8a348bf67699bf726ef20a024c275d027ddb6e8a2def6ea01344217dac2df"
+  },
+  "synthetic_output": {
+    "bytes": 604800,
+    "file": "synthetic_cuda_output.f32",
+    "format": "float32-le",
+    "sha256": "7798572b16f1d0d1595b12bf88108a263d1955bb73c94156ad6369a3f486160a"
+  },
+  "tolerance": {
+    "box_max_abs_px": 0.1,
+    "restored_box_max_abs_px": 1e-06,
+    "score_max_abs": 0.0001
+  }
+}

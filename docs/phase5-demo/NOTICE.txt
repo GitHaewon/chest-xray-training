@@ -1,0 +1,14 @@
+Phase 5 YOLO26s browser demo
+
+Model: Ultralytics YOLO26s, 640x640 FP32 ONNX, Phase 5 seed 42.
+The ONNX metadata identifies the Ultralytics AGPL-3.0 license.
+Model license and terms: https://www.ultralytics.com/license
+Model and demo corresponding source location:
+https://github.com/GitHaewon/chest-xray-training
+See docs/phase5/step_5_5c.md for the training, export and browser source paths.
+
+ONNX Runtime Web 1.26.0: Copyright (c) Microsoft Corporation. MIT license.
+See vendor/LICENSE and vendor/ThirdPartyNotices.txt.
+Runtime source: https://github.com/microsoft/onnxruntime/tree/v1.26.0
+
+The validation tensors in this demo are synthetic.

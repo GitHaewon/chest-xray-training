@@ -62,14 +62,14 @@ def load_json(data, location):
         raise ReviewRequired(f"{location}: invalid JSON ({error}).") from error
 
 
-def check_coords(coords, location):
+def check_coords(coords, location, *, image_size=IMAGE_SIZE):
     x_min, y_min, x_max, y_max = coords
     if not all(value.is_finite() for value in coords):
         raise ReviewRequired(f"{location}: non-finite box coordinates.")
     if x_max <= x_min or y_max <= y_min:
         raise ReviewRequired(f"{location}: non-positive box area.")
-    if x_min < 0 or y_min < 0 or x_max > IMAGE_SIZE or y_max > IMAGE_SIZE:
-        raise ReviewRequired(f"{location}: box outside the 640 × 640 image.")
+    if x_min < 0 or y_min < 0 or x_max > image_size or y_max > image_size:
+        raise ReviewRequired(f"{location}: box outside the {image_size} × {image_size} image.")
 
 
 def load_pilot_images(source_dir, image_csv, hashes):
@@ -195,9 +195,9 @@ def load_inputs(source_dir, manifest):
     return sorted(images.values(), key=lambda image: image.sample), boxes, hashes, normal_count
 
 
-def yolo_line(box):
+def yolo_line(box, *, image_size=IMAGE_SIZE):
     # Quantize the corners first so center/size conversion preserves exact image edges.
-    x_min, y_min, x_max, y_max = ((value / IMAGE_SIZE).quantize(YOLO_GRID) for value in box.coords)
+    x_min, y_min, x_max, y_max = ((value / image_size).quantize(YOLO_GRID) for value in box.coords)
     xywh = ((x_min + x_max) / 2, (y_min + y_max) / 2, x_max - x_min, y_max - y_min)
     return f"{CLASS_MAP[box.class_id][2]} " + " ".join(f"{value:.13f}" for value in xywh) + "\n"
 
@@ -247,15 +247,15 @@ def build_exports(images, boxes):
     return files, annotation_sources
 
 
-def compare_coords(coords, original, location):
-    check_coords(coords, location)
+def compare_coords(coords, original, location, *, image_size=IMAGE_SIZE):
+    check_coords(coords, location, image_size=image_size)
     error = max(abs(actual - expected) for actual, expected in zip(coords, original))
     if error > MAX_ERROR_PX:
         raise ReviewRequired(f"{location}: maximum coordinate error {error} px exceeds {MAX_ERROR_PX} px.")
     return error
 
 
-def verify_yolo(read_file, images, boxes):
+def verify_yolo(read_file, images, boxes, *, image_size=IMAGE_SIZE):
     max_error = Decimal(0)
     for image in images:
         try:
@@ -278,10 +278,10 @@ def verify_yolo(read_file, images, boxes):
                 raise ReviewRequired(f"{location}: unknown or mismatched class for {box.fusion_id}.")
             if any(not value.is_finite() or not 0 <= value <= 1 for value in (cx, cy, width, height)):
                 raise ReviewRequired(f"{location}: normalized value outside [0, 1].")
-            coords = tuple(IMAGE_SIZE * value for value in (
+            coords = tuple(image_size * value for value in (
                 cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2,
             ))
-            max_error = max(max_error, compare_coords(coords, box.coords, location))
+            max_error = max(max_error, compare_coords(coords, box.coords, location, image_size=image_size))
     return max_error
 
 

@@ -59,6 +59,7 @@ class Letterbox:
     resized_height: int
     pad_left: int
     pad_top: int
+    target_size: int = TARGET_SIZE
 
     @property
     def scale_x(self):
@@ -70,11 +71,11 @@ class Letterbox:
 
     @property
     def pad_right(self):
-        return TARGET_SIZE - self.resized_width - self.pad_left
+        return self.target_size - self.resized_width - self.pad_left
 
     @property
     def pad_bottom(self):
-        return TARGET_SIZE - self.resized_height - self.pad_top
+        return self.target_size - self.resized_height - self.pad_top
 
 
 def load_verified_pilot(report_path, summary_path, report_hash):
@@ -209,17 +210,17 @@ def normalize_pixels(raw, dataset):
                   valid_count, p01, p99, low, high, method, ";".join(notes))
 
 
-def letterbox_geometry(width, height):
-    ratio = TARGET_SIZE / max(width, height)
+def letterbox_geometry(width, height, *, target_size=TARGET_SIZE):
+    ratio = target_size / max(width, height)
     resized_width, resized_height = max(1, round(width * ratio)), max(1, round(height * ratio))
     return Letterbox(width, height, resized_width, resized_height,
-                     (TARGET_SIZE - resized_width) // 2, (TARGET_SIZE - resized_height) // 2)
+                     (target_size - resized_width) // 2, (target_size - resized_height) // 2, target_size)
 
 
-def make_letterbox(image):
-    transform = letterbox_geometry(*image.size)
+def make_letterbox(image, *, target_size=TARGET_SIZE):
+    transform = letterbox_geometry(*image.size, target_size=target_size)
     resized = image.resize((transform.resized_width, transform.resized_height), Image.Resampling.BILINEAR)
-    canvas = Image.new("L", (TARGET_SIZE, TARGET_SIZE), PADDING_FILL)
+    canvas = Image.new("L", (target_size, target_size), PADDING_FILL)
     canvas.paste(resized, (transform.pad_left, transform.pad_top))
     return canvas, transform
 
@@ -234,13 +235,14 @@ def transform_coords(coords, transform):
 
 
 def transform_boxes(boxes, transform):
+    size = transform.target_size
     transformed = []
     for box in boxes:
         coords = transform_coords(tuple(box[column] for column in BOX_COLUMNS), transform)
         x_min, y_min, x_max, y_max = coords
-        if (not within_image(coords, (TARGET_SIZE, TARGET_SIZE))
-                or not transform.pad_left <= x_min < x_max <= TARGET_SIZE - transform.pad_right
-                or not transform.pad_top <= y_min < y_max <= TARGET_SIZE - transform.pad_bottom):
+        if (not within_image(coords, (size, size))
+                or not transform.pad_left <= x_min < x_max <= size - transform.pad_right
+                or not transform.pad_top <= y_min < y_max <= size - transform.pad_bottom):
             raise ReviewRequired(f"Box {box['fusion_id']} has out-of-range or non-positive transformed coordinates.")
         transformed.append({**box, **dict(zip(BOX_COLUMNS, coords)), "short_side_px": min(x_max - x_min, y_max - y_min)})
     return transformed
