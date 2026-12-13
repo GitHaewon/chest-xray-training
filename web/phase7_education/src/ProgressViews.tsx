@@ -1,4 +1,4 @@
-import { NO_FINDING_ID } from '../../phase6_education/response_validator.mjs';
+import { CLASS_NAMES, NO_FINDING_ID } from '../../phase6_education/response_validator.mjs';
 import { getLearningProgress } from './learningProgress';
 
 type ProgressSession = Parameters<typeof getLearningProgress>[0];
@@ -38,70 +38,83 @@ export function Progress({ session }: { session: ProgressSession }) {
   return (
     <div className="learning-report">
       <header className="report-heading">
-        <h1>성취도</h1>
-        <p>{progress.total_attempts ? '현재 세션에서 제출한 답안을 집계합니다.' : '아직 제출한 답안이 없습니다.'}</p>
+        <div>
+          <h1>성취도</h1>
+          <p>{progress.total_attempts ? '현재 세션에서 제출한 답안을 집계합니다.' : '아직 제출한 답안이 없습니다.'}</p>
+        </div>
+        <a className="secondary-link" href="#/history">학습 기록 보기</a>
       </header>
 
-      <dl className="progress-summary" aria-label="전체 성취도">
-        {summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-      </dl>
+      {progress.total_attempts > 0 && (
+        <>
+          <dl className="progress-summary" aria-label="전체 성취도">
+            {summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
 
-      <section className="report-section" aria-labelledby="progress-normal-title">
-        <h2 id="progress-normal-title">No finding 판별</h2>
-        <dl className="progress-normal">
-          <div><dt>정상 문항에서 이상 소견 선택</dt><dd>{progress.normal_metrics.normal_with_abnormal_selection_count}</dd></div>
-          <div><dt>이상 문항에서 No finding 선택</dt><dd>{progress.normal_metrics.abnormal_with_no_finding_selection_count}</dd></div>
-        </dl>
-      </section>
+          <section className="report-section" aria-labelledby="progress-normal-title">
+            <h2 id="progress-normal-title">No finding 판별</h2>
+            <dl className="progress-normal">
+              <div><dt>정상 문항에서 이상 소견 선택</dt><dd>{progress.normal_metrics.normal_with_abnormal_selection_count}</dd></div>
+              <div><dt>이상 문항에서 No finding 선택</dt><dd>{progress.normal_metrics.abnormal_with_no_finding_selection_count}</dd></div>
+            </dl>
+          </section>
 
-      <section className="report-section" aria-labelledby="progress-findings-title">
-        <h2 id="progress-findings-title">이상 소견별 성취도</h2>
-        <ul className="progress-findings">
-          {progress.class_metrics.filter((metric) => metric.class_id !== NO_FINDING_ID).map((metric) => (
-            <li className="progress-finding" key={metric.class_id}>
-              <div className="progress-finding-heading">
-                <FindingName metric={metric} />
-                <WeaknessBadge type={metric.weakness_type} />
-              </div>
-              <dl className="progress-counts">
-                <div><dt>정답 출현</dt><dd>{metric.support}</dd></div>
-                <div><dt>선택</dt><dd>{metric.selected_count}</dd></div>
-                <div><dt>일치</dt><dd>{metric.tp}</dd></div>
-                <div><dt>과다 선택</dt><dd>{metric.fp}</dd></div>
-                <div><dt>누락</dt><dd>{metric.fn}</dd></div>
-              </dl>
-              <dl className="progress-rates">
-                <div>
-                  <dt>Precision</dt>
-                  <dd>{formatRate(metric.precision)}{!metric.precision_evaluable && <small>표본 부족</small>}</dd>
-                </div>
-                <div>
-                  <dt>Recall</dt>
-                  <dd>{formatRate(metric.recall)}{!metric.recall_evaluable && <small>표본 부족</small>}</dd>
-                </div>
-                <div><dt>F1</dt><dd>{formatRate(metric.f1_score)}</dd></div>
-              </dl>
-            </li>
-          ))}
-        </ul>
-      </section>
+          <section className="report-section" aria-labelledby="progress-findings-title">
+            <h2 id="progress-findings-title">이상 소견별 성취도</h2>
+            <ul className="progress-findings">
+              {progress.class_metrics.filter((metric) => metric.class_id !== NO_FINDING_ID).map((metric) => (
+                <li className="progress-finding" key={metric.class_id}>
+                  <div className="progress-finding-heading">
+                    <FindingName metric={metric} />
+                    <WeaknessBadge type={metric.weakness_type} />
+                  </div>
+                  <dl className="progress-counts">
+                    <div><dt>정답 출현</dt><dd>{metric.support}</dd></div>
+                    <div><dt>선택</dt><dd>{metric.selected_count}</dd></div>
+                    <div><dt>일치</dt><dd>{metric.tp}</dd></div>
+                    <div><dt>과다 선택</dt><dd>{metric.fp}</dd></div>
+                    <div><dt>누락</dt><dd>{metric.fn}</dd></div>
+                  </dl>
+                  <dl className="progress-rates">
+                    <div>
+                      <dt>Precision</dt>
+                      <dd>{formatRate(metric.precision)}{!metric.precision_evaluable && <small>표본 부족</small>}</dd>
+                    </div>
+                    <div>
+                      <dt>Recall</dt>
+                      <dd>{formatRate(metric.recall)}{!metric.recall_evaluable && <small>표본 부족</small>}</dd>
+                    </div>
+                    <div><dt>F1</dt><dd>{formatRate(metric.f1_score)}</dd></div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
     </div>
   );
 }
 
-export function Practice({ session, onContinue }: { session: ProgressSession; onContinue: () => void }) {
+export function Practice({ session, canContinue, canReviewCurrent, onContinue }: {
+  session: ProgressSession;
+  canContinue: boolean;
+  canReviewCurrent: boolean;
+  onContinue: () => void;
+}) {
   const progress = getLearningProgress(session);
   const anyEvaluable = progress.class_metrics.some((metric) => metric.class_id !== NO_FINDING_ID
     && (metric.recall_evaluable || metric.precision_evaluable));
+  const inexactGrades = session?.gradingResults.filter(({ exact_match }) => !exact_match) ?? [];
 
   return (
     <div className="learning-report">
       <header className="report-heading">
         <div>
-          <h1>맞춤 학습</h1>
-          <p>현재 세션의 취약 소견을 확인하고 다음 문항부터 맞춤 학습을 적용할 수 있습니다.</p>
+          <h1>복습</h1>
+          <p>현재 세션에서 놓치거나 과다 선택한 소견을 확인하세요.</p>
         </div>
-        {session && <a className="start-link" href="#/learn" onClick={onContinue}>맞춤 학습으로 이어가기</a>}
+        {canContinue && <a className="start-link" href="#/learn" onClick={onContinue}>맞춤 학습으로 이어가기</a>}
       </header>
 
       <section className="report-section" aria-labelledby="practice-findings-title">
@@ -129,6 +142,26 @@ export function Practice({ session, onContinue }: { session: ProgressSession; on
             {!anyEvaluable && <p>취약 소견을 평가하려면 해당 소견의 정답 출현 또는 선택이 더 필요합니다.</p>}
           </div>
         )}
+      </section>
+
+      <section className="report-section" aria-labelledby="review-answers-title">
+        <h2 id="review-answers-title">오답·부분 정답</h2>
+        {canReviewCurrent && <a className="secondary-link review-current-link" href="#/learn">현재 문항 해설 보기</a>}
+        {inexactGrades.length > 0 ? (
+          <ul className="review-attempts">
+            {inexactGrades.map((grade) => (
+              <li key={grade.question_id}>
+                <details>
+                  <summary>{grade.question_id} · {grade.result_type === 'partial' ? '부분 일치' : '오답'}</summary>
+                  <dl className="review-findings">
+                    <div><dt>놓친 소견</dt><dd>{grade.missed_class_ids.map((id) => CLASS_NAMES[id]).join(', ') || '없음'}</dd></div>
+                    <div><dt>추가 선택</dt><dd>{grade.incorrect_class_ids.map((id) => CLASS_NAMES[id]).join(', ') || '없음'}</dd></div>
+                  </dl>
+                </details>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="practice-empty">복습할 오답이나 부분 정답이 없습니다.</p>}
       </section>
     </div>
   );

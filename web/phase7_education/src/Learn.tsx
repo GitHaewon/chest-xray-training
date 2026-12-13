@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { FINDING_KNOWLEDGE } from '../../phase6_education/finding_knowledge.mjs';
 import { ComparisonControls, QuestionImage, type InferenceState } from './BoxComparison';
 import type { ComparisonView, GroundTruthBox } from './comparison';
 import { LearningResult } from './LearningResult';
 import type { LearningRecordAction } from './learningHistory';
 import { advanceLearningQuestion, getRecommendationDetails, type LearningMode } from './learningProgress';
-import { findingOptions, startLearningSession, submitLearningAnswer, toggleFindingSelection } from './learningSession';
+import { findingOptions, type startLearningSession, submitLearningAnswer, toggleFindingSelection } from './learningSession';
 import { predictLearningImage } from './webgpuInference';
 
 type LearningSession = Awaited<ReturnType<typeof startLearningSession>>;
@@ -13,72 +13,55 @@ type SubmissionResult = ReturnType<typeof submitLearningAnswer>;
 
 export type LearningState = {
   active: LearningSession | null;
+  sessionId: string | null;
   selected: readonly number[];
   result: SubmissionResult | null;
   mode: LearningMode;
 };
 
-type LoadState =
-  | { kind: 'idle' }
-  | { kind: 'loading'; verified: number; total: number | null }
-  | { kind: 'ready' }
-  | { kind: 'error'; message: string };
-
 const noGroundTruth: readonly GroundTruthBox[] = [];
+const restartPrompt = '현재 학습을 종료하고 첫 문제부터 다시 시작할까요?\n기존에 저장된 학습 기록은 유지됩니다.';
+const answerFeedback = {
+  correct: { mark: '✓', label: '선택한 정답' },
+  missed: { mark: '✓', label: '미선택 정답' },
+  incorrect: { mark: '×', label: '선택한 오답' },
+} as const;
 
-function configureFolderInput(input: HTMLInputElement | null) {
-  input?.setAttribute('webkitdirectory', '');
-}
-
-function loadMessage(state: LoadState, hasVerifiedData: boolean) {
-  switch (state.kind) {
-    case 'idle':
-      return '검증된 교육용 dataset 폴더를 선택하세요.';
-    case 'loading':
-      return '데이터셋과 영상 파일을 검증하는 중입니다.';
-    case 'ready':
-      return '데이터셋 검증을 완료했습니다.';
-    case 'error':
-      return `폴더를 불러올 수 없습니다. ${state.message}${hasVerifiedData ? ' 이전에 검증한 데이터는 유지됩니다.' : ''}`;
-  }
-}
-
-export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, onModeChange }: {
+export function Learn({ learning, setLearning, loading, onHistoryAction, onModeChange, onRestart }: {
   learning: LearningState;
   setLearning: Dispatch<SetStateAction<LearningState>>;
-  onDatasetReady: (dataset: LearningSession) => boolean;
+  loading: boolean;
   onHistoryAction: (action: LearningRecordAction) => void;
   onModeChange: (mode: LearningMode) => void;
+  onRestart: () => boolean;
 }) {
   const { active, selected, result, mode } = learning;
-  const [supportsFolders] = useState(() => 'webkitdirectory' in document.createElement('input'));
-  const [loadState, setLoadState] = useState<LoadState>(() => active ? { kind: 'ready' } : { kind: 'idle' });
   const [answerError, setAnswerError] = useState<string | null>(null);
-  const [view, setView] = useState<ComparisonView>('image');
+  const [view, setView] = useState<ComparisonView>(() => result ? 'ground-truth' : 'image');
+  const [showIdentifiers, setShowIdentifiers] = useState(true);
+  const [legendTarget, setLegendTarget] = useState<HTMLDivElement | null>(null);
   const [inference, setInference] = useState<InferenceState>({ kind: 'idle' });
-  const pendingLoad = useRef<AbortController | null>(null);
   const pendingInference = useRef<AbortController | null>(null);
   const questionHeading = useRef<HTMLHeadingElement>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
-  const focusAfterLoadOrAdvance = useRef(false);
+  const focusAfterAdvance = useRef(false);
   const focusAfterSubmit = useRef(false);
 
   const session = active?.session;
   const question = session?.currentQuestion;
   const submitted = session?.currentSubmitted ?? false;
+  const submittedGrade = submitted ? result?.grade : undefined;
   const finished = session?.finished ?? false;
-  const loading = loadState.kind === 'loading';
   const recommendation = getRecommendationDetails(session ?? null);
   const groundTruthBoxes = result ? session?.currentGroundTruthBoxes ?? noGroundTruth : noGroundTruth;
   const predictions = inference.kind === 'ready' ? inference.predictions : null;
 
   useEffect(() => () => {
-    pendingLoad.current?.abort();
     pendingInference.current?.abort();
   }, []);
   useEffect(() => {
-    if (!focusAfterLoadOrAdvance.current || !questionHeading.current) return;
-    focusAfterLoadOrAdvance.current = false;
+    if (!focusAfterAdvance.current || !questionHeading.current) return;
+    focusAfterAdvance.current = false;
     questionHeading.current.focus();
   }, [active, question?.questionId, finished]);
   useEffect(() => {
@@ -94,48 +77,18 @@ export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, 
     setView('image');
   }
 
-  async function handleFolderChange(event: ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget;
-    const files = input.files;
-    if (pendingLoad.current || !files) return;
-    if (files.length === 0) {
-      setLoadState({ kind: 'error', message: '선택한 폴더에 파일이 없습니다.' });
-      return;
-    }
-
-    const controller = new AbortController();
-    pendingLoad.current = controller;
-    setLoadState({ kind: 'loading', verified: 0, total: null });
-    try {
-      const next = await startLearningSession(files, (verified, total) => {
-        if (controller.signal.aborted) throw new DOMException('판독 학습 화면이 닫혔습니다.', 'AbortError');
-        setLoadState({ kind: 'loading', verified, total });
-      });
-      if (controller.signal.aborted) return;
-      if (!onDatasetReady(next)) {
-        setLoadState(active ? { kind: 'ready' } : { kind: 'idle' });
-        return;
-      }
-      focusAfterLoadOrAdvance.current = true;
-      resetComparison();
-      setAnswerError(null);
-      setLoadState({ kind: 'ready' });
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setLoadState({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-      }
-    } finally {
-      pendingLoad.current = null;
-      input.value = '';
-    }
+  function handleRestart() {
+    if (!session || loading || !window.confirm(restartPrompt)) return;
+    if (onRestart()) pendingInference.current?.abort();
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || pendingLoad.current || session.currentSubmitted || selected.length === 0) return;
+    if (!session || loading || session.currentSubmitted || selected.length === 0) return;
     try {
       const nextResult = submitLearningAnswer(session, selected);
       focusAfterSubmit.current = true;
+      setView('ground-truth');
       setLearning((current) => ({ ...current, result: nextResult }));
       const response = session.responses.at(-1);
       if (response) onHistoryAction({ type: 'submit', response });
@@ -146,10 +99,10 @@ export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, 
   }
 
   function handleNext() {
-    if (!session?.currentSubmitted || pendingLoad.current) return;
+    if (!session?.currentSubmitted || loading) return;
     try {
       advanceLearningQuestion(session, mode);
-      focusAfterLoadOrAdvance.current = true;
+      focusAfterAdvance.current = true;
       onHistoryAction({ type: 'advance', mode });
       resetComparison();
       setLearning((current) => ({ ...current, selected: [], result: null }));
@@ -160,7 +113,7 @@ export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, 
   }
 
   async function handleInference() {
-    if (!result || !question || !session?.currentSubmitted || pendingLoad.current
+    if (!result || !question || !session?.currentSubmitted || loading
         || pendingInference.current || inference.kind === 'ready') return;
     const request = new AbortController();
     pendingInference.current = request;
@@ -188,123 +141,105 @@ export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, 
 
   return (
     <div className="learn">
-      <section className="study-setup" aria-labelledby="learn-title">
-        <div className="study-setup-heading">
-          <div>
-            <h1 id="learn-title">판독 학습</h1>
-            <p>로컬 폴더의 X-ray를 살펴보고 영상에서 관찰한 소견을 선택합니다.</p>
-          </div>
-          {supportsFolders && (
-            <label className="study-folder-picker">
-              <span>{active ? '다른 폴더 선택' : '데이터셋 폴더 선택'}</span>
-              <input
-                ref={configureFolderInput}
-                type="file"
-                multiple
-                disabled={loading}
-                aria-describedby="study-dataset-status"
-                onChange={handleFolderChange}
-              />
-            </label>
-          )}
-        </div>
-
-        {supportsFolders ? (
-          <p id="study-dataset-status" className="study-load-status" data-state={loadState.kind} role="status" aria-atomic="true">
-            {loadMessage(loadState, active !== null)}
-          </p>
-        ) : (
-          <p className="study-load-status" data-state="error" role="status">
-            이 브라우저에서는 폴더를 선택할 수 없습니다. 폴더 선택을 지원하는 브라우저에서 학습 화면을 여세요.
-          </p>
+      <header className="report-heading">
+        <h1>판독 학습</h1>
+        {session && !question && (
+            <button className="secondary-link study-restart" type="button" onClick={handleRestart} disabled={loading}>
+              처음부터 다시 풀기
+            </button>
         )}
+      </header>
 
-        {loadState.kind === 'loading' && (
-          <div className="study-verification">
-            <progress
-              aria-label="영상 검증 진행률"
-              max={loadState.total ?? undefined}
-              value={loadState.total === null ? undefined : loadState.verified}
-              aria-valuetext={loadState.total === null ? undefined : `${loadState.total}개 중 ${loadState.verified}개 확인`}
-            />
-            {loadState.total !== null && <span>영상 검증 {loadState.verified} / {loadState.total}</span>}
-          </div>
-        )}
-
-        {question && (
-          <label className="study-mode">
-            학습 모드
-            <select value={mode} onChange={(event) => {
-              const nextMode = event.currentTarget.value === 'adaptive' ? 'adaptive' : 'sequential';
-              onModeChange(nextMode);
-            }}>
-              <option value="sequential">순차 학습</option>
-              <option value="adaptive">맞춤 학습</option>
-            </select>
-            <span>다음 문항부터 적용됩니다.</span>
-          </label>
-        )}
-      </section>
+      {!session && (
+        <section className="practice-empty quiz-empty" aria-label="데이터셋 연결 안내">
+          <p>{loading ? '데이터셋을 불러오고 있습니다.' : '홈에서 학습 시작을 누르면 데이터셋을 연결할 수 있습니다.'}</p>
+          <a className="secondary-link" href="#/">홈으로 이동</a>
+        </section>
+      )}
+      {session && loading && (
+        <p className="study-load-status" role="status">데이터셋을 확인하는 동안 답안 제출과 문항 이동을 잠시 기다려 주세요.</p>
+      )}
 
       {session && question && (
         <div className="study-workbench">
-          <section className="study-viewer" aria-labelledby="question-title">
+          <aside className="study-session-panel" aria-labelledby="question-title">
             <div className="study-viewer-heading">
-              <h2 id="question-title" ref={questionHeading} tabIndex={-1}>문제 {session.position} / {session.total}</h2>
-              <span className="study-question-id">{question.questionId}</span>
+              <h2 id="question-title" ref={questionHeading} tabIndex={-1}>문항 <strong>{session.position}</strong> <span>/ {session.total}</span></h2>
             </div>
+            <div className="study-progress">
+              <progress aria-label="제출 진행률" value={session.submittedCount} max={session.total} />
+              <span>제출 {session.submittedCount} / {session.total}</span>
+            </div>
+            <details className="study-session-more">
+              <summary>학습 설정</summary>
+              <p className="study-question-id">{question.questionId}</p>
+              <label className="study-mode">
+                학습 모드
+                <select value={mode} onChange={(event) => {
+                  const nextMode = event.currentTarget.value === 'adaptive' ? 'adaptive' : 'sequential';
+                  onModeChange(nextMode);
+                }}>
+                  <option value="sequential">순차 학습</option>
+                  <option value="adaptive">맞춤 학습</option>
+                </select>
+                <span>다음 문항부터 적용됩니다.</span>
+              </label>
+            </details>
+            <button className="secondary-link study-restart" type="button" onClick={handleRestart} disabled={loading}>
+              <span aria-hidden="true">↻</span> 처음부터 다시 풀기
+            </button>
+          </aside>
+
+          <section className="study-viewer" aria-label="흉부 X-ray 영상">
             {session.isCurrentAdaptive && !submitted && <p className="study-recommendation-notice">맞춤 문항</p>}
-            {result && (
-              <ComparisonControls
-                grade={result.grade}
-                view={view}
-                inference={inference}
-                disabled={loading}
-                onViewChange={setView}
-                onRun={handleInference}
-              />
-            )}
             <QuestionImage
+              key={question.questionId}
               file={question.imageFile}
               questionId={question.questionId}
               view={result ? view : 'image'}
               groundTruthBoxes={groundTruthBoxes}
               predictions={predictions}
+              showIdentifiers={showIdentifiers}
+              legendTarget={legendTarget}
             />
-            <div className="study-progress">
-              <progress aria-label="제출 진행률" value={session.submittedCount} max={session.total} />
-              <span>제출 {session.submittedCount} / {session.total}</span>
-            </div>
           </section>
 
           <form className="study-response" onSubmit={handleSubmit}>
             <fieldset className="study-findings" aria-describedby="finding-help" disabled={submitted || loading}>
               <legend>관찰한 소견</legend>
-              <p id="finding-help">소견을 하나 이상 선택하면 제출할 수 있습니다. No finding은 단독으로 선택됩니다.</p>
-              <div className="study-options">
-                {findingOptions.map(({ id, label }) => (
-                  <label className="study-option" key={id}>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(id)}
-                      onChange={() => setLearning((current) => ({
-                        ...current,
-                        selected: toggleFindingSelection(current.selected, id),
-                      }))}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
+              <p id="finding-help">{submitted ? '제출한 답안입니다.' : '소견을 하나 이상 선택하면 제출할 수 있습니다. No finding은 단독으로 선택됩니다.'}</p>
+              <div className="study-options" tabIndex={0} role="group" aria-label="소견 선택지">
+                {findingOptions.map(({ id, label }) => {
+                  const status = submittedGrade?.ground_truth_class_ids.includes(id)
+                    ? (submittedGrade.correct_class_ids.includes(id) ? 'correct' : 'missed')
+                    : submittedGrade?.incorrect_class_ids.includes(id) ? 'incorrect' : undefined;
+                  const feedback = status ? answerFeedback[status] : null;
+                  return (
+                    <label className="study-option" key={id} data-answer-status={status}>
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(id)}
+                        onChange={() => setLearning((current) => ({
+                          ...current,
+                          selected: toggleFindingSelection(current.selected, id),
+                        }))}
+                      />
+                      <span className="study-option-content">
+                        <span className="study-option-name-en" lang="en">{label}</span>
+                        <span className="study-option-name-ko">{FINDING_KNOWLEDGE[id].class_name_ko}</span>
+                        {feedback && <span className="study-option-feedback"><span aria-hidden="true">{feedback.mark}</span> {feedback.label}</span>}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             </fieldset>
-            <div className="study-answer-actions">
-              <button className="study-submit" type="submit" disabled={submitted || loading || selected.length === 0}>
-                {submitted ? '제출 완료' : '답안 제출'}
-              </button>
-              {!submitted && nextButton}
-            </div>
+            {!submitted && (
+              <div className="study-answer-actions">
+                <button className="study-submit" type="submit" disabled={loading || selected.length === 0}>답안 제출</button>
+              </div>
+            )}
             {answerError && <p className="study-load-status" data-state="error" role="alert">{answerError}</p>}
-            {result && <LearningResult result={result} headingRef={resultHeading} />}
             {recommendation && (
               <section className="study-recommendation" aria-labelledby="study-recommendation-title">
                 <h2 id="study-recommendation-title">추천 안내</h2>
@@ -320,8 +255,35 @@ export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, 
                 )}
               </section>
             )}
-            {submitted && <div className="study-answer-actions study-answer-actions-next">{nextButton}</div>}
+            {submitted && !result && <div className="study-answer-actions">{nextButton}</div>}
           </form>
+
+          {!submitted && (
+            <div className="study-locked-dock" aria-label="제출 후 확인할 수 있는 기능">
+              <div><strong>해설</strong><span>답안 제출 후 확인</span></div>
+              <div><strong>AI 비교</strong><span>답안 제출 후 확인</span></div>
+            </div>
+          )}
+          {submitted && result && (
+            <div className="study-review-dock">
+              <LearningResult result={result} headingRef={resultHeading} nextAction={nextButton} />
+              <div className="study-review-annotations" ref={setLegendTarget} />
+              <details className="study-result">
+                <summary>영상 및 AI 예측 비교</summary>
+                <p>AI 예측은 학습용 비교 결과이며 채점에 사용되지 않습니다.</p>
+                <ComparisonControls
+                  grade={result.grade}
+                  view={view}
+                  inference={inference}
+                  disabled={loading}
+                  showIdentifiers={showIdentifiers}
+                  onViewChange={setView}
+                  onIdentifiersChange={setShowIdentifiers}
+                  onRun={handleInference}
+                />
+              </details>
+            </div>
+          )}
         </div>
       )}
 
@@ -329,6 +291,10 @@ export function Learn({ learning, setLearning, onDatasetReady, onHistoryAction, 
         <section className="study-completion" aria-labelledby="study-completion-title">
           <h2 id="study-completion-title" ref={questionHeading} tabIndex={-1}>학습 완료</h2>
           <p>전체 {session.total}문항에 답안을 제출했습니다.</p>
+          <div className="page-actions">
+            <a className="secondary-link" href="#/practice">오답 복습</a>
+            <a className="secondary-link" href="#/progress">성취도 보기</a>
+          </div>
         </section>
       )}
     </div>

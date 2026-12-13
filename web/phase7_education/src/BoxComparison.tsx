@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { renderBoxOverlay } from '../../phase6_education/box_renderer.mjs';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FINDING_KNOWLEDGE } from '../../phase6_education/finding_knowledge.mjs';
 import { DISPLAY_CONFIDENCE } from '../../phase6_education/inference_engine.mjs';
+import { BOX_CANVAS_SIZE, drawBoxLayer, layoutBoxLabels, type BoxAnnotation } from './boxOverlay';
 import { comparePredictions, selectComparisonLayers, type ComparisonView, type GroundTruthBox, type Prediction } from './comparison';
 
 export type InferenceState =
@@ -17,13 +18,20 @@ const views = [
 ] as const;
 
 const minimumConfidence = `${DISPLAY_CONFIDENCE * 100}%`;
+const agreementLabels: Record<string, string> = {
+  single_reader: '단독 판독자 1명 · 점선',
+  two_reader_agreement: '판독자 2명 위치 합의',
+  three_reader_agreement: '판독자 3명 위치 합의',
+};
 
-export function ComparisonControls({ grade, view, inference, disabled, onViewChange, onRun }: {
+export function ComparisonControls({ grade, view, inference, disabled, showIdentifiers, onViewChange, onIdentifiersChange, onRun }: {
   grade: Parameters<typeof comparePredictions>[0];
   view: ComparisonView;
   inference: InferenceState;
   disabled: boolean;
+  showIdentifiers: boolean;
   onViewChange: (view: ComparisonView) => void;
+  onIdentifiersChange: (show: boolean) => void;
   onRun: () => void;
 }) {
   const predictions = inference.kind === 'ready' ? inference.predictions : null;
@@ -45,6 +53,12 @@ export function ComparisonControls({ grade, view, inference, disabled, onViewCha
           <button type="button" key={id} aria-pressed={view === id} onClick={() => onViewChange(id)}>{label}</button>
         ))}
       </div>
+      {view !== 'image' && (
+        <label className="study-identifiers-toggle">
+          <input type="checkbox" checked={showIdentifiers} onChange={(event) => onIdentifiersChange(event.currentTarget.checked)} />
+          영상 위 식별자 표시
+        </label>
+      )}
       <div className="study-inference-action">
         <button type="button" aria-disabled={!canRun} aria-describedby="study-inference-status" onClick={() => { if (canRun) onRun(); }}>
           {inference.kind === 'error' ? '다시 추론' : 'AI 추론 실행'}
@@ -69,19 +83,86 @@ export function ComparisonControls({ grade, view, inference, disabled, onViewCha
   );
 }
 
-export function QuestionImage({ file, questionId, view, groundTruthBoxes, predictions }: {
+type Placements = ReturnType<typeof layoutBoxLabels>;
+
+function BoxLegend({ annotations, placements, selectedId, onSelect, onFocusId, onBlurId }: {
+  annotations: readonly BoxAnnotation[];
+  placements: Placements | null;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onFocusId: (id: string) => void;
+  onBlurId: (id: string) => void;
+}) {
+  return (
+    <ul className="study-annotation-list">
+      {annotations.map((annotation) => {
+        const { id, classId, source } = annotation;
+        const finding = FINDING_KNOWLEDGE[classId];
+        const sourceDetail = annotation.source === 'ai'
+          ? `AI 예측 · 신뢰도 ${(annotation.score * 100).toFixed(1)}%`
+          : `데이터셋 정답 · ${agreementLabels[annotation.agreement]}`;
+        return (
+          <li key={id}>
+            <button type="button" className="study-annotation-button" data-source={source} aria-pressed={selectedId === id}
+              onClick={() => onSelect(id)}
+              onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) onFocusId(id); }}
+              onBlur={() => onBlurId(id)}>
+              <span className="study-annotation-chip">{id}</span>
+              <span className="study-annotation-details">
+                <strong>{finding.class_name_ko} <span lang="en">({finding.class_name_en})</span></strong>
+                <small>{sourceDetail}</small>
+                {placements && !placements.has(id) && <small>선택하면 영상에 식별자와 박스가 강조됩니다.</small>}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function QuestionImage({ file, questionId, view, groundTruthBoxes, predictions, showIdentifiers, legendTarget }: {
   file: File;
   questionId: string;
   view: ComparisonView;
   groundTruthBoxes: readonly GroundTruthBox[];
   predictions: readonly Prediction[] | null;
+  showIdentifiers: boolean;
+  legendTarget?: HTMLElement | null;
 }) {
   const [source, setSource] = useState<{ file: File; url: string } | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [unreadableUrl, setUnreadableUrl] = useState<string | null>(null);
+  const [measuredFrame, setMeasuredFrame] = useState<{ url: string; width: number; height: number } | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const imageFrame = useRef<HTMLDivElement>(null);
   const groundTruthCanvas = useRef<HTMLCanvasElement>(null);
   const aiCanvas = useRef<HTMLCanvasElement>(null);
-  const groundTruthDetails = useRef<HTMLUListElement>(null);
-  const aiDetails = useRef<HTMLUListElement>(null);
+
+  const url = source?.file === file ? source.url : null;
+  const imageIsAvailable = url !== null && url !== unreadableUrl;
+  const frame = imageIsAvailable && loadedUrl === url && measuredFrame?.url === url ? measuredFrame : null;
+
+  const annotations = useMemo(() => {
+    const layers = selectComparisonLayers(view, groundTruthBoxes, predictions);
+    return {
+      groundTruth: layers.groundTruth.map((box, index): BoxAnnotation => ({ ...box, id: `G${index + 1}`, source: 'ground-truth' })),
+      ai: layers.ai.map((box, index): BoxAnnotation => ({ ...box, id: `A${index + 1}`, source: 'ai' })),
+    };
+  }, [view, groundTruthBoxes, predictions]);
+  const visible = [...annotations.groundTruth, ...annotations.ai];
+  const highlighted = visible.find(({ id }) => id === focusedId) ?? visible.find(({ id }) => id === selectedId);
+  const highlightedId = highlighted?.id;
+  const labelLayout = useMemo(() => frame && frame.width > 0 && frame.height > 0
+    ? layoutBoxLabels(annotations.groundTruth, annotations.ai, frame, { showIdentifiers, priorityIds: [selectedId, highlightedId] })
+    : null, [annotations, frame, showIdentifiers, selectedId, highlightedId]);
+  const legendActions = {
+    placements: showIdentifiers ? labelLayout : null, selectedId,
+    onSelect: (id: string) => setSelectedId((current) => current === id ? null : id),
+    onFocusId: setFocusedId,
+    onBlurId: (id: string) => setFocusedId((current) => current === id ? null : current),
+  };
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
@@ -89,36 +170,77 @@ export function QuestionImage({ file, questionId, view, groundTruthBoxes, predic
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  const url = source?.file === file ? source.url : null;
-  const imageIsAvailable = url !== null && url !== unreadableUrl;
   useLayoutEffect(() => {
-    if (!groundTruthCanvas.current || !aiCanvas.current || !groundTruthDetails.current || !aiDetails.current) return;
-    const { groundTruth, ai } = selectComparisonLayers(view, groundTruthBoxes, predictions);
-    renderBoxOverlay(groundTruthCanvas.current, groundTruthDetails.current, groundTruth, 'ground-truth');
-    renderBoxOverlay(aiCanvas.current, aiDetails.current, ai, 'ai');
-  }, [view, groundTruthBoxes, predictions, url, imageIsAvailable]);
+    const element = imageFrame.current;
+    if (!element || url === null || url === unreadableUrl || loadedUrl !== url) return;
+
+    const updateSize = () => {
+      const { width, height } = element.getBoundingClientRect();
+      setMeasuredFrame((current) => current && current.url === url && current.width === width && current.height === height
+        ? current : { url, width, height });
+    };
+    updateSize();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateSize);
+      return () => window.removeEventListener('resize', updateSize);
+    }
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [loadedUrl, url, unreadableUrl]);
+
+  useLayoutEffect(() => {
+    if (!groundTruthCanvas.current || !aiCanvas.current || !frame) return;
+    drawBoxLayer(groundTruthCanvas.current, annotations.groundTruth, frame, labelLayout, { highlightedId });
+    drawBoxLayer(aiCanvas.current, annotations.ai, frame, labelLayout, { highlightedId, overGroundTruth: annotations.groundTruth.length > 0 });
+  }, [annotations, frame, highlightedId, labelLayout]);
 
   if (url === null) return <p className="study-image-message" role="status">영상을 여는 중입니다.</p>;
   if (!imageIsAvailable) return <p className="study-image-message" role="alert">이 PNG 영상을 표시할 수 없습니다.</p>;
 
   return (
     <>
-      <div className="study-image-frame">
-        <img src={url} alt={`${questionId} 흉부 X-ray 영상`} width={640} height={640} onError={() => setUnreadableUrl(url)} />
-        <canvas ref={groundTruthCanvas} className="study-overlay study-overlay-ground-truth" width={640} height={640} aria-hidden="true" />
-        <canvas ref={aiCanvas} className="study-overlay study-overlay-ai" width={640} height={640} aria-hidden="true" />
+      <div className="study-image-frame" ref={imageFrame}>
+        <img src={url} alt={`${questionId} 흉부 X-ray 영상`} width={BOX_CANVAS_SIZE} height={BOX_CANVAS_SIZE}
+          onLoad={() => setLoadedUrl(url)} onError={() => setUnreadableUrl(url)} />
+        <canvas ref={groundTruthCanvas} className="study-overlay" data-source="ground-truth" width={BOX_CANVAS_SIZE} height={BOX_CANVAS_SIZE}
+          data-highlighted={highlighted?.source === 'ground-truth'} hidden={!frame || !annotations.groundTruth.length} aria-hidden="true" />
+        <canvas ref={aiCanvas} className="study-overlay" data-source="ai" width={BOX_CANVAS_SIZE} height={BOX_CANVAS_SIZE}
+          data-highlighted={highlighted?.source === 'ai'} hidden={!frame || !annotations.ai.length} aria-hidden="true" />
+        {labelLayout && labelLayout.size > 0 && (
+          <div className="study-annotation-tags" aria-hidden="true">
+            {visible.map(({ id, source }) => {
+              const placement = labelLayout.get(id);
+              if (!placement) return null;
+              const { left, top, width, height } = placement;
+              return (
+                <span key={id} className="study-annotation-chip" data-source={source} data-highlighted={id === highlightedId}
+                  style={{ left, top, width, height }}>{id}</span>
+              );
+            })}
+          </div>
+        )}
       </div>
-      <div className="study-overlay-legend" hidden={view === 'image'}>
-        <div hidden={view !== 'ground-truth' && view !== 'both'}>
-          <p><span className="study-swatch study-swatch-ground-truth" aria-hidden="true" />데이터셋 정답 · 단일 판독자는 점선</p>
-          {groundTruthBoxes.length === 0 && <p>데이터셋 주석 박스 없음</p>}
-          <ul ref={groundTruthDetails} aria-label="데이터셋 정답 박스 목록" />
+      {view !== 'image' && legendTarget && createPortal(
+      <section className="study-overlay-legend" aria-label="박스 상세 목록">
+        {visible.length > 0 && <p className="study-annotation-help">목록에서 선택한 식별자와 박스가 영상에 강조됩니다.</p>}
+        <div className="study-annotation-groups">
+          {(view === 'ground-truth' || view === 'both') && (
+            <section data-source="ground-truth" aria-label="데이터셋 정답 박스">
+              <p className="study-annotation-heading"><span className="study-swatch" aria-hidden="true" />데이터셋 정답</p>
+              {annotations.groundTruth.length ? <BoxLegend annotations={annotations.groundTruth} {...legendActions} />
+                : <p>데이터셋 주석 박스 없음</p>}
+            </section>
+          )}
+          {(view === 'ai' || view === 'both') && (
+            <section data-source="ai" aria-label="AI 예측 박스">
+              <p className="study-annotation-heading"><span className="study-swatch" aria-hidden="true" />AI 예측 · 신뢰도 {minimumConfidence} 이상</p>
+              {annotations.ai.length ? <BoxLegend annotations={annotations.ai} {...legendActions} />
+                : <p>{predictions === null ? 'AI 추론을 실행하면 결과가 표시됩니다.' : '표시할 AI 박스 없음'}</p>}
+            </section>
+          )}
         </div>
-        <div hidden={view !== 'ai' && view !== 'both'}>
-          <p><span className="study-swatch study-swatch-ai" aria-hidden="true" />AI 예측 · 신뢰도 {minimumConfidence} 이상</p>
-          <ul ref={aiDetails} aria-label="AI 예측 박스 목록" />
-        </div>
-      </div>
+      </section>, legendTarget)}
     </>
   );
 }

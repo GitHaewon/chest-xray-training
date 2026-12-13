@@ -1,19 +1,28 @@
 import { useEffect, useRef } from 'react';
 import { QUESTION_COUNT } from '../../phase6_education/dataset_loader.mjs';
 import type { LearningRecord } from './learningHistory';
+import { DatasetLoadStatus, type LoadState } from './Settings';
 
 const formatDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
-export function History({ records, datasetFingerprint, notice, onResume, onNew, onDelete }: {
+export function isCompletedHistoryRecord(record: LearningRecord) {
+  return record.attempts.length === QUESTION_COUNT && record.attempts.at(-1)?.advance_mode !== null;
+}
+
+export function History({ records, datasetFingerprint, notice, datasetStatus, onConnect, onResume, onNew, onDelete }: {
   records: readonly LearningRecord[];
   datasetFingerprint: string | null;
   notice: { kind: 'idle' | 'ready' | 'error'; message: string };
+  datasetStatus: LoadState;
+  onConnect: () => Promise<boolean>;
   onResume: (record: LearningRecord) => void;
   onNew: () => void;
   onDelete: (record: LearningRecord) => boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const focusAfterRemoval = useRef(false);
+  const connecting = datasetStatus.kind === 'loading';
+  const automaticFailed = datasetStatus.kind === 'error' && datasetStatus.source === 'automatic';
 
   useEffect(() => {
     if (!focusAfterRemoval.current) return;
@@ -31,12 +40,22 @@ export function History({ records, datasetFingerprint, notice, onResume, onNew, 
         <button className="history-button" type="button" disabled={!datasetFingerprint} onClick={onNew}>새 학습 시작</button>
       </header>
 
-      {!datasetFingerprint && <a className="history-learn-link" href="#/learn">판독 화면에서 데이터셋 선택</a>}
+      <div className="page-actions">
+        <a className="secondary-link" href="#/progress">성취도 보기</a>
+        {!datasetFingerprint && (
+          <button className="secondary-link" type="button" aria-disabled={connecting} aria-describedby="history-dataset-status"
+            onClick={() => { if (!connecting) void onConnect(); }}>
+            {connecting ? '데이터셋 불러오는 중' : automaticFailed ? '다시 시도' : '데이터셋 자동 연결'}
+          </button>
+        )}
+        {!datasetFingerprint && automaticFailed && <a className="secondary-link" href="#/settings">설정에서 폴더 연결</a>}
+      </div>
+      {!datasetFingerprint && <DatasetLoadStatus status={datasetStatus} connected={false} id="history-dataset-status" />}
       <p className="study-load-status" data-state={notice.kind} role="status" aria-atomic="true">{notice.message}</p>
       {records.length > 0 ? (
         <ul className="history-records">
           {records.map((record) => {
-            const completed = record.attempts.length === QUESTION_COUNT && record.attempts.at(-1)?.advance_mode !== null;
+            const completed = isCompletedHistoryRecord(record);
             const canResume = record.dataset_fingerprint === datasetFingerprint;
             const started = formatDate.format(new Date(record.created_at));
             const resumeLabel = completed ? '완료 기록 열기' : '이어서 학습';

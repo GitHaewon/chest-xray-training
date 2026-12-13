@@ -78,6 +78,7 @@ export function useLearningHistory(setLearning: Dispatch<SetStateAction<Learning
     checkpoint.current = active;
     setLearning({
       active: { ...dataset, session },
+      sessionId: record.session_id,
       selected: result ? result.grade.selected_class_ids : [],
       result,
       mode: record.learning_mode,

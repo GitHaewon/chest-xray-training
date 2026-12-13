@@ -1,0 +1,42 @@
+:root {
+  --canvas: #E9EEEA;
+  --surface: #FAFBF9;
+  --rail: #212C2A;
+  --viewer: #101416;
+  --text: #18231F;
+  --muted: #4C5D55;
+  --on-dark: #EBF1EE;
+  --line: #C8D2CB;
+  --control-border: #7A8B81;
+  --accent: #F0E84F;
+  --focus: #2C6254;
+  --focus-dark: #F0E84F;
+
+  --selected: #DDE6DF;
+  --success: #24503D;
+  --success-surface: #E4EFE7;
+  --warning: #704710;
+  --warning-surface: #F4EADA;
+  --error: #7F3029;
+  --error-surface: #F8E7E4;
+  --error-on-dark: #FFBCB1;
+  --mixed: #702B58;
+  --mixed-surface: #F5E9F3;
+
+  --font-system: 'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif;
+  --font-page: clamp(1.75rem, 4vw, 2rem);
+  --font-panel: 1.125rem;
+  --font-body: 1rem;
+  --font-body-small: .9375rem;
+  --font-support: .875rem;
+  --font-caption: .8125rem;
+
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --radius-button: 8px;
+  --radius-panel: 12px;
+}
