@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>흉부 X-ray 학습</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div>
+        <h1>흉부 X-ray 학습</h1>
+        <p class="intro">교육용 영상에서 관찰한 소견을 선택합니다. 의료 진단에는 사용하지 않습니다.</p>
+      </div>
+      <label class="folder-button">
+        <span>데이터셋 폴더 선택</span>
+        <input id="folder-input" type="file" webkitdirectory multiple>
+      </label>
+    </header>
+
+    <p id="dataset-status" class="dataset-status" data-state="idle" role="status" aria-live="polite">
+      학습을 시작하려면 로컬 dataset 폴더를 선택하세요.
+    </p>
+
+    <section class="history-panel" aria-labelledby="history-heading">
+      <div class="history-heading">
+        <h2 id="history-heading">학습 이력</h2>
+        <button id="start-new-session" class="button secondary" type="button" disabled>새 학습 시작</button>
+      </div>
+      <div class="history-save">
+        <p id="save-status" data-state="idle" role="status">자동 저장 대기</p>
+        <p>마지막 저장 시간 <span id="last-save-time">—</span></p>
+      </div>
+      <details>
+        <summary>저장된 세션 관리</summary>
+        <p id="history-empty" class="history-note" hidden>저장된 학습 기록이 없습니다.</p>
+        <fieldset id="history-actions" disabled>
+          <legend class="sr-only">저장된 학습 세션</legend>
+          <ul id="history-sessions" class="history-sessions"></ul>
+        </fieldset>
+      </details>
+      <p id="history-status" class="history-note" data-state="idle" role="status"></p>
+    </section>
+
+    <section class="progress-panel" aria-label="학습 진행률">
+      <div class="progress-heading">
+        <label for="progress-bar">학습 진행률</label>
+        <output id="progress-text" for="progress-bar">0 / 100 제출</output>
+      </div>
+      <progress id="progress-bar" value="0" max="100">0 / 100</progress>
+      <div class="learning-toolbar">
+        <div class="learning-mode">
+          <label for="learning-mode">학습 모드</label>
+          <select id="learning-mode" aria-describedby="learning-mode-help" disabled>
+            <option value="sequential" selected>순차 학습</option>
+            <option value="adaptive">맞춤형 학습</option>
+          </select>
+          <span id="learning-mode-help">변경한 모드는 다음 문제부터 적용됩니다.</span>
+        </div>
+        <a class="analytics-jump" href="#learning-analytics">학습 성취도 보기</a>
+      </div>
+    </section>
+
+    <div class="workbench">
+      <section class="image-panel" aria-labelledby="question-heading">
+        <header class="image-heading">
+          <h2 id="question-heading" tabindex="-1">X-ray 영상</h2>
+          <span id="question-id" class="question-id" hidden></span>
+        </header>
+        <p id="recommendation-notice" class="recommendation-notice" hidden>현재 학습 성취도를 기반으로 선정된 문제입니다.</p>
+        <div id="comparison-controls" class="comparison-controls" hidden>
+          <div class="comparison-views" role="group" aria-label="영상 비교 보기">
+            <button type="button" data-comparison-view="original" aria-pressed="true">원본 X-ray</button>
+            <button type="button" data-comparison-view="ground-truth" aria-pressed="false">Ground Truth</button>
+            <button type="button" data-comparison-view="ai" aria-pressed="false">AI Prediction</button>
+          </div>
+          <div class="comparison-actions">
+            <label for="box-class-filter">박스 소견 <select id="box-class-filter" disabled></select></label>
+            <button id="run-inference" type="button" disabled>AI 추론 실행</button>
+          </div>
+          <p id="inference-status" class="inference-status" data-state="idle" role="status"></p>
+        </div>
+        <div class="viewport">
+          <img id="xray-image" alt="" width="640" height="640" hidden>
+          <canvas id="box-overlay" width="640" height="640" aria-hidden="true" hidden></canvas>
+          <div id="image-placeholder" class="placeholder">
+            <p id="image-message">데이터셋을 선택하면 첫 문제가 표시됩니다.</p>
+            <button id="retry-image" class="retry-button" type="button" hidden>영상 다시 열기</button>
+          </div>
+        </div>
+        <p id="box-status" class="box-status" role="status" hidden></p>
+        <ul id="box-details" class="box-details" aria-label="표시 박스 세부 정보" hidden></ul>
+      </section>
+
+      <section class="response-panel" aria-labelledby="response-heading">
+        <h2 id="response-heading">관찰한 소견</h2>
+        <p id="response-help" class="hint">소견은 여러 개 선택할 수 있습니다. No finding은 단독 응답입니다.</p>
+
+        <form id="response-form">
+          <fieldset id="choices-fieldset" aria-describedby="response-help" disabled>
+            <legend class="sr-only">소견 선택</legend>
+            <div id="finding-options" class="finding-options"></div>
+            <div id="normal-option" class="normal-option"></div>
+          </fieldset>
+
+          <div class="form-footer">
+            <div class="form-meta">
+              <span id="selection-count">0개 선택</span>
+              <p id="response-status" class="response-status" data-state="idle" role="status" aria-live="polite"></p>
+            </div>
+            <section id="grading-panel" class="grading-panel" aria-labelledby="grading-heading" hidden>
+              <h3 id="grading-heading" tabindex="-1" aria-describedby="grading-state grading-score">채점 결과</h3>
+              <div class="grading-overview">
+                <strong id="grading-state" class="grading-state"></strong>
+                <span id="grading-score" class="grading-score"></span>
+              </div>
+              <dl class="grading-details">
+                <div>
+                  <dt>학습자 선택 소견</dt>
+                  <dd data-grade-classes="selected_class_ids"></dd>
+                </div>
+                <div>
+                  <dt>데이터셋 정답 소견</dt>
+                  <dd data-grade-classes="ground_truth_class_ids"></dd>
+                </div>
+                <div class="grading-correct">
+                  <dt>올바르게 선택한 소견</dt>
+                  <dd data-grade-classes="correct_class_ids"></dd>
+                </div>
+                <div class="grading-incorrect">
+                  <dt>잘못 선택한 소견</dt>
+                  <dd data-grade-classes="incorrect_class_ids"></dd>
+                </div>
+                <div class="grading-missed">
+                  <dt>누락된 소견</dt>
+                  <dd data-grade-classes="missed_class_ids"></dd>
+                </div>
+              </dl>
+              <div id="recommendation-details" class="recommendation-details" hidden>
+                <h4>추천 이유</h4>
+                <p id="recommendation-type"></p>
+                <p id="recommendation-target" hidden></p>
+                <p id="recommendation-reason"></p>
+                <p class="recommendation-source">데이터셋 정답을 기준으로 한 학습 규칙입니다.</p>
+              </div>
+              <a class="feedback-jump" href="#learning-feedback">학습 피드백 보기</a>
+            </section>
+            <div class="actions">
+              <button id="submit-response" class="button primary" type="submit" disabled>응답 제출</button>
+              <button id="next-question" class="button secondary" type="button" disabled>다음 문제</button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <section id="learning-feedback" class="learning-feedback" aria-labelledby="feedback-heading" tabindex="-1" hidden>
+      <div class="feedback-main">
+        <h2 id="feedback-heading">학습 피드백</h2>
+        <p class="feedback-note">본 해설은 일반적인 흉부 X-ray 영상 특징과 데이터셋 주석에 기반한 학습 자료이며, 실제 의료 진단을 제공하지 않습니다.</p>
+        <p id="feedback-summary" class="feedback-summary"></p>
+        <div class="feedback-groups">
+          <section class="feedback-group" data-feedback-type="correct" aria-labelledby="feedback-correct-heading">
+            <h3 id="feedback-correct-heading">올바르게 선택한 소견</h3>
+            <ul class="feedback-findings" data-feedback-findings="correct_findings"></ul>
+          </section>
+          <section class="feedback-group" data-feedback-type="incorrect" aria-labelledby="feedback-incorrect-heading">
+            <h3 id="feedback-incorrect-heading">잘못 선택한 소견</h3>
+            <ul class="feedback-findings" data-feedback-findings="incorrect_findings"></ul>
+          </section>
+          <section class="feedback-group" data-feedback-type="missed" aria-labelledby="feedback-missed-heading">
+            <h3 id="feedback-missed-heading">놓친 소견</h3>
+            <ul class="feedback-findings" data-feedback-findings="missed_findings"></ul>
+          </section>
+        </div>
+      </div>
+      <section class="feedback-ai" aria-labelledby="feedback-ai-heading">
+        <h2 id="feedback-ai-heading">AI 탐지 결과 비교</h2>
+        <p class="feedback-note">데이터셋 정답과 탐지를 클래스 단위로 비교합니다. 박스 위치의 IoU 평가는 포함되지 않으며 학습자 점수에 영향을 주지 않습니다.</p>
+        <p id="feedback-ai-status" class="feedback-note" role="status"></p>
+        <dl id="feedback-ai-results" class="grading-details" hidden>
+          <div>
+            <dt>데이터셋과 일치한 탐지 클래스</dt>
+            <dd data-ai-classes="matched_class_ids"></dd>
+          </div>
+          <div>
+            <dt>데이터셋 기준 미탐지 클래스</dt>
+            <dd data-ai-classes="missed_class_ids"></dd>
+          </div>
+          <div>
+            <dt>데이터셋 정답에 없는 탐지 클래스</dt>
+            <dd data-ai-classes="extra_class_ids"></dd>
+          </div>
+        </dl>
+      </section>
+    </section>
+    <section id="learning-analytics" class="learning-analytics" aria-labelledby="analytics-heading" tabindex="-1">
+      <h2 id="analytics-heading">학습 성취도</h2>
+      <p class="analytics-note">현재 세션에서 제출한 학습자 응답의 성취도입니다. AI 모델 성능은 포함되지 않습니다.</p>
+      <dl class="analytics-stats" aria-label="전체 학습 요약">
+        <div><dt>제출한 문제</dt><dd data-analytics-summary="total_attempts">0</dd></div>
+        <div><dt>완전 정답</dt><dd data-analytics-summary="exact_match_count">0</dd></div>
+        <div><dt>부분 정답</dt><dd data-analytics-summary="partial_count">0</dd></div>
+        <div><dt>오답</dt><dd data-analytics-summary="incorrect_count">0</dd></div>
+        <div><dt>완전 정답률</dt><dd data-analytics-summary="exact_match_rate">평가 데이터 없음</dd></div>
+        <div><dt>평균 Jaccard 점수</dt><dd data-analytics-summary="mean_jaccard_score">평가 데이터 없음</dd></div>
+      </dl>
+
+      <div class="analytics-overview">
+        <section class="analytics-detail" aria-labelledby="analytics-weak-heading">
+          <h3 id="analytics-weak-heading">취약 소견</h3>
+          <p id="analytics-weak-empty" class="analytics-note">아직 제출한 응답이 없습니다.</p>
+          <ol id="analytics-weak-findings" class="analytics-weak-findings" hidden></ol>
+        </section>
+
+        <section class="analytics-detail analytics-normal" aria-labelledby="analytics-normal-heading">
+          <h3 id="analytics-normal-heading">정상 소견 판별</h3>
+          <dl class="analytics-normal-counts">
+            <div><dt>No finding 정답 횟수</dt><dd data-analytics-normal="support">0</dd></div>
+            <div><dt>올바르게 선택한 횟수</dt><dd data-analytics-normal="tp">0</dd></div>
+            <div><dt>정상 문제에서 이상 소견 선택</dt><dd data-analytics-normal="normal_with_abnormal_selection_count">0</dd></div>
+            <div><dt>이상 소견 문제에서 No finding 선택</dt><dd data-analytics-normal="abnormal_with_no_finding_selection_count">0</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      <h3 id="analytics-class-heading" class="analytics-class-heading">클래스별 성취도</h3>
+      <div class="analytics-table-scroll" role="region" aria-labelledby="analytics-class-heading" tabindex="0">
+        <table class="analytics-table" aria-labelledby="analytics-class-heading">
+          <thead>
+            <tr>
+              <th scope="col">소견</th>
+              <th scope="col">정답 출현</th>
+              <th scope="col">올바른 선택</th>
+              <th scope="col">잘못된 선택</th>
+              <th scope="col">놓친 횟수</th>
+              <th scope="col">Precision</th>
+              <th scope="col">Recall</th>
+              <th scope="col">F1-score</th>
+              <th scope="col">취약 상태</th>
+            </tr>
+          </thead>
+          <tbody id="analytics-finding-metrics"></tbody>
+          <tbody id="analytics-normal-metrics" class="analytics-normal-row"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
