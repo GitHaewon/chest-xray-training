@@ -1,71 +1,119 @@
-# 흉부 X-ray 판독 트레이닝 플랫폼
+# X-RAY QUIZ — 흉부 X-ray 판독 트레이닝
 
-흉부 X-ray를 보고 영상 소견을 고른 뒤, 정답 위치와 비슷한 증례를 비교하는 교육용 웹 프로젝트입니다. 기존 [xray-agent](https://github.com/GitHaewon/xray-agent)의 흉부 X-ray 분석을 바탕으로, 한 영상에 여러 소견이 함께 나타나는 사례까지 학습 범위를 넓힙니다.
+흉부 X-ray를 보고 여러 소견을 선택한 뒤, **무엇을 맞혔는지, 무엇을 놓쳤는지, 다음에 어떤 사례를 풀어야 하는지** 확인하는 교육용 웹앱입니다. 전주대학교 인공지능학과 첨단신경망 기말 프로젝트입니다.
 
-## Phase 7 공개 앱
+[GitHub Pages 앱](https://githaewon.github.io/chest-xray-training/) · [브라우저 모델 검증 데모](https://githaewon.github.io/chest-xray-training/phase5-demo/)
 
-**현재 상태 · 배포 대기**
+> 교육용 프로토타입입니다. 의료 진단이나 치료 결정에 사용하지 않습니다. 참조 정답은 데이터셋 주석이며, AI 탐지는 정답이나 채점 기준이 아닙니다.
 
-- [흉부 X-ray 학습 앱 예정 주소](https://githaewon.github.io/chest-xray-training/)
-- [Phase 5 합성 입력 브라우저 검증 예정 주소](https://githaewon.github.io/chest-xray-training/phase5-demo/)
+## 문제 정의와 목표
 
-판독 화면에서는 검증된 교육용 `dataset` 폴더를 브라우저의 폴더 선택으로 연 뒤 답안을 제출합니다. 데이터셋은 사용자의 로컬 폴더에서 읽고, 학습 이력은 같은 브라우저의 LocalStorage v1에 보관합니다. 공개 합성 검증 페이지는 별도 데이터셋 없이 열 수 있습니다. 이 앱은 교육용이며 의료 진단이나 치료 결정에 사용하지 마세요.
+흉부 X-ray 한 장에는 여러 소견이 함께 나타날 수 있습니다. 단일 정답 퀴즈로는 **맞힌 소견, 놓친 소견, 참조 라벨에 없는데 추가로 선택한 소견**을 구분하기 어렵고, 클래스 이름만 알려주면 영상의 어디를 다시 봐야 할지 파악하기 어렵습니다.
 
-브라우저 추론은 기존 **YOLO26s FP32 640×640 ONNX** 모델과 **ONNX Runtime Web 1.26.0 WebGPU** 경로를 사용합니다. 참조 정답과 AI 예측은 구분해 표시합니다. Phase 5 번들의 `NOTICE.txt`와 `vendor/`에 모델과 런타임 관련 고지가 있습니다.
+- **복수 소견 판독 연습:** 14종의 이상 소견 중 여러 항목을 선택할 수 있습니다. `No finding`은 탐지 클래스가 아닌 단독 응답입니다.
+- **위치 기반 피드백:** 응답과 참조 라벨을 대조하고, 영상 위에서 참조 박스와 모델의 예측 박스를 구분해 확인합니다.
+- **취약점 중심 복습:** 소견별 누락과 과다 선택을 추적하고, 맞춤 모드에서 아직 풀지 않은 문항 중 다음 사례를 추천합니다.
 
-WSL에서 Node.js `24.24.0`으로 로컬 앱을 시작합니다.
+## 전체 시스템 플로우
+
+```mermaid
+flowchart LR
+  subgraph Research[오프라인 데이터 및 모델]
+    D[VinBigData DICOM과 판독자 주석] --> P[분포·일치도 분석과 이미지 단위 분할]
+    P --> E[전처리 및 학습 라벨 구성]
+    E --> T[YOLO 모델 학습과 검증]
+    T --> M[YOLO26s FP32 ONNX 내보내기]
+    E --> Q[로컬 교육용 100문항과 참조 박스]
+  end
+  subgraph Browser[브라우저 학습 앱]
+    Q --> L[데이터셋 검증 및 판독 문제 제공]
+    L --> U[학습자가 소견 선택 후 제출]
+    U --> G[참조 라벨 기반 채점과 오답노트]
+    G --> A[소견별 성취도 및 취약점 기록]
+    A --> R[순차 또는 맞춤 문항 이동]
+    R --> L
+    A --> S[LocalStorage 학습 기록]
+    G --> C{AI 비교를 선택했는가}
+    C -->|예| I[WebGPU로 현재 영상 추론 및 박스 비교]
+    M --> I
+  end
+```
+
+**채점과 탐지는 별도 경로입니다.** 채점은 사용자가 선택한 소견 집합과 참조 소견 집합만 비교합니다. 완전 일치 여부, Jaccard 점수(`교집합 크기 / 합집합 크기 × 100`), 추가 선택·누락 항목을 반환합니다. YOLO 예측의 소견·위치·신뢰도는 비교 화면에만 사용되며, 추론을 실행하지 않아도 채점과 복습이 가능합니다.
+
+## Agent Flow — 규칙 기반 학습 추천
+
+```mermaid
+flowchart TD
+  A[답안 제출] --> B[채점·해설과 학습 이력 갱신]
+  B --> C{선택한 학습 모드}
+  C -->|순차| D[준비된 순서에서 다음 문항]
+  C -->|맞춤| E[소견별 누락·과다 선택으로 취약점 파악]
+  E --> F[아직 제출하지 않은 문항에서 후보 검색]
+  F --> G{목표 소견에 맞는 후보가 있는가}
+  G -->|있음| H[누락이면 소견 포함 / 과다 선택이면 소견 미포함 사례]
+  G -->|없음| I[남은 문항의 기본 순서 또는 세션 종료]
+```
+
+여기서 에이전트는 **채점 결과를 다음 학습 행동으로 연결하는 규칙 기반 엔진**입니다. LLM이나 외부 AI API를 사용하지 않습니다. 오답노트와 상세 해설은 채점 결과와 미리 정리한 소견 지식 자료를 사용합니다. `AI 해설 보기`는 현재 비활성 상태이며, `영상 및 AI 예측 비교`와는 다른 항목입니다.
+
+## 데이터와 연구 범위
+
+| 항목 | 구성 |
+| --- | --- |
+| 원본 데이터 | VinBigData 흉부 영상 DICOM 및 판독자 주석. Phase 1에서 주석이 제공된 고유 이미지 15,000장 분석 |
+| 탐색 항목 | 클래스 불균형, 소견 동시 출현, 박스 크기·위치, 판독자 간 일치도 |
+| 데이터 처리 | 동일 이미지의 주석은 같은 분할에 유지. 640×640 입력에 맞게 영상과 박스 좌표를 함께 변환 |
+| 로컬 퀴즈 | Train에서 구성한 100문항: 정상 35장, 이상 65장(복수 소견 55장), 참조 박스 231개 |
+| 모델 | YOLO 계열 비교 실험에서 선정한 YOLO26s, 640×640 입력. 공개 모델 파일은 seed 42의 FP32 ONNX |
+
+교육용 100문항은 **학습 기능을 위한 문제 세트**이며 독립 테스트 세트의 모델 성능을 뜻하지 않습니다. 모델 실험과 브라우저 실행 검증, 사용자의 퀴즈 성취도는 서로 다른 결과로 다룹니다. 초기 기획의 **DenseNet 기반 유사 증례 검색**은 현재 공개 앱의 맞춤 추천과 별개이며, 현재 기능 목록에는 포함하지 않습니다.
+
+## 기술 스택 및 도구
+
+| 영역 | 도구와 역할 |
+| --- | --- |
+| 데이터 분석 및 전처리 | Python, pydicom, NumPy · DICOM 처리, 판독자 주석 분석, 학습 데이터 변환 |
+| 모델 학습 | Ultralytics YOLO, PyTorch, CUDA · WSL2 및 RTX 4090 환경에서 실험 |
+| 모델 내보내기 및 실행 | ONNX FP32, ONNX Runtime Web 1.26.0, WebGPU · 브라우저에서 선택 실행 |
+| 웹 앱 | React 19, TypeScript, Vite, CSS · 판독, 성취도, 오답 복습, 설정 화면 |
+| 학습 로직과 저장 | JavaScript ES Modules, File API, LocalStorage · 검증, 채점, 추천, 브라우저 내 기록 복원 |
+| 개발 및 배포 | VS Code, Codex, Git, GitHub Actions, GitHub Pages · 개발 보조 및 정적 배포 |
+
+## 실행 방법
+
+### 공개 페이지
+
+[GitHub Pages 앱](https://githaewon.github.io/chest-xray-training/)에서 웹 UI를 확인할 수 있습니다. 공개 페이지에는 VinBigData 영상·주석·문항 파일을 포함하지 않습니다. 따라서 **링크만으로 100문항이 자동 로딩되지 않습니다.** 적법하게 확보한 검증된 교육용 폴더는 앱의 **설정**에서 연결할 수 있습니다. [합성 입력 모델 데모](https://githaewon.github.io/chest-xray-training/phase5-demo/)는 별도 데이터 폴더 없이 모델 실행을 검증하는 페이지이며, 실제 X-ray 퀴즈와는 다릅니다.
+
+### 로컬에서 판독 학습
+
+검증된 Phase 6 교육용 데이터셋이 준비되어 있다는 전제입니다. Node.js `24.24.0`은 현재 배포 워크플로의 고정 버전입니다.
 
 ```bash
 cd "$HOME/Chest_X-ray_training/web/phase7_education"
 npm ci
-npm run dev
+VINBIGDATA_EDUCATION_DIR="$HOME/datasets/vinbigdata/education/phase6_step2/dataset" \
+  npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-개발 서버가 표시하는 `/chest-xray-training/` 주소로 접속합니다. 판독 화면에서 `~/datasets/vinbigdata/education/phase6_step2/dataset/` 폴더를 선택합니다. 빌드와 Pages 배포 절차는 [Step 7-9 기록](docs/phase7/step_7_9.md)에 정리했습니다.
+[로컬 앱](http://127.0.0.1:5173/chest-xray-training/)에서 **학습 시작**을 누르면 데이터셋을 불러옵니다. 자동 로딩을 사용하지 않을 때는 **설정 → 데이터셋 폴더 선택**으로 연결합니다. 학습 기록은 해당 브라우저에 저장됩니다. AI 비교에는 WebGPU를 사용할 수 있는 환경이 필요하지만, 기본 퀴즈에는 필요하지 않습니다.
 
-## 학습 흐름
+## 저장소 구조와 개발 기록
 
-1. **판독** · 흉부 X-ray를 보고 해당한다고 판단한 영상 소견을 모두 선택합니다. 한 영상에 정답이 여러 개 있을 수 있습니다.
-2. **피드백** · 제출하면 데이터셋의 참조 라벨과 주석 박스를 확인합니다. 모델이 예측한 박스는 별도로 표시해 참조 주석과 비교할 수 있게 합니다.
-3. **맞춤 학습** · 현재 세션에서 취약한 소견을 확인하고 다음 문항으로 복습합니다.
-
-## 초기 데이터와 모델 설계
-
-| 구성 | 설계 |
+| 경로 | 내용 |
 | --- | --- |
-| 데이터 | VinBigData의 흉부 이상 소견 14개 클래스를 사용합니다. `No finding`은 소견 없음 상태로 처리하며 탐지 대상 클래스에 포함하지 않습니다. |
-| 병변 탐지 | YOLO로 소견별 위치와 클래스를 예측합니다. 한 영상에 여러 병변을 표시할 수 있어, 위치 피드백과 증례 검색용 관심 영역(ROI)을 함께 만들 수 있습니다. |
-| 유사 증례 검색 | DenseNet-121 계열 CNN으로 관심 영역을 벡터로 변환하고, 코사인 유사도로 비교 사례를 찾습니다. |
-| 평가 | 탐지는 mAP와 소견별 재현율을 확인합니다. 검색은 같은 소견을 찾는 Precision@K를 측정하고, 전체 영상과 관심 영역을 사용한 검색 결과를 비교합니다. |
-| 배포 | WSL2에서 증례별 예측과 검색 결과를 미리 계산해 JSON으로 내보냅니다. GitHub Pages의 정적 웹에서 퀴즈, 채점, 피드백을 제공합니다. |
+| [`docs/phase1/`](docs/phase1/) | 데이터 탐색 및 판독자 일치도 분석 |
+| [`docs/phase5/`](docs/phase5/) | 모델 선정, ONNX 내보내기, 브라우저 검증 기록 |
+| [`web/phase6_education/`](web/phase6_education/) | 데이터셋 검증, 채점, 해설, 추천, 학습 이력 엔진 |
+| [`web/phase7_education/`](web/phase7_education/) | React 학습 앱 및 공개 배포 산출물 검사 |
+| [`docs/phase5-demo/`](docs/phase5-demo/) | ONNX, 브라우저 런타임, 합성 입력 등 공개 모델 검증 자산 |
+| [`.github/workflows/deploy-phase7-pages.yml`](.github/workflows/deploy-phase7-pages.yml) | 정적 빌드, 아티팩트 검사, GitHub Pages 배포 |
 
-데이터 분할은 이미지 단위로 중복을 방지하고, 환자 식별자가 제공되면 환자 단위로 묶습니다. 원본 데이터와 학습 체크포인트는 로컬에 보관하며, 공개 데모에는 재배포 가능 여부를 확인한 자료를 사용합니다.
+주요 기록: [데이터 탐색 종합](docs/phase1/step_1_8.md) · [ONNX 및 데모 묶음](docs/phase5/step_5_5c.md) · [Pages 배포 설계](docs/phase7/step_7_9.md)
 
-## 개발 환경과 진행 상태
+## 출처와 고지
 
-개발 환경은 **WSL2 Ubuntu 26.04 · NVIDIA GeForce RTX 4090**입니다. Phase 0의 GPU 검증에는 같은 WSL 배포판의 기존 `~/gpu-env`를 사용했습니다. 이 환경은 Python 3.12 기반이며, PyTorch `2.11.0+cu128`에서 CUDA `12.8` 빌드로 RTX 4090 행렬 곱을 실행해 결과 `256.0`을 확인했습니다.
-
-Codex로 코드를 구현하고, 개발자가 각 단계의 명령 실행과 결과 검증을 직접 마친 뒤 다음 단계로 진행합니다.
-
-| Phase 0 | 확인 기준 |
-| --- | --- |
-| 0-1. GitHub 저장소 생성 | `main` 브랜치와 초기 README 확인 |
-| 0-2. WSL2 연결과 저장소 복제 | `Ubuntu` 배포판의 Ubuntu 26.04 및 WSL 버전 2를 확인하고, 저장소를 복제한 뒤 `origin` 주소 확인 |
-| 0-3. Python 및 GPU 환경 구성 | 기존 `~/gpu-env`의 PyTorch에서 RTX 4090 CUDA 연산 성공 |
-| 0-4. 프로젝트 초기 구성 | 초기 디렉터리와 `.gitignore` 반영 및 로컬에서 검증 |
-
-초기 데이터 탐색은 Phase 1에서 진행했습니다. [Step 1-1](docs/phase1/step_1_1.md)에서 VinBigData 원본 주석 CSV의 구조를 검증했고, [Step 1-2](docs/phase1/step_1_2.md)에서 14종의 이상 소견과 `No finding`의 분포를 확인했습니다. [Step 1-3](docs/phase1/step_1_3.md)의 소견 동시 출현 집계를 검증했고, [Step 1-4](docs/phase1/step_1_4.md)에서 이상 소견 박스의 크기와 종횡비를 비교했습니다. [Step 1-5](docs/phase1/step_1_5.md)에서는 원본 해상도로 정규화한 박스의 위치와 면적을 확인했습니다. [Step 1-6](docs/phase1/step_1_6.md)에서는 판독자 간 소견과 박스 일치도를 집계했습니다. [Step 1-7](docs/phase1/step_1_7.md)의 원본 DICOM 표본 32장 자동 검사를 통과했고, 확인한 수치와 후속 데이터 설계 근거를 [Phase 1 종합](docs/phase1/step_1_8.md)에 정리했습니다.
-
-## 저장소 구조
-
-| 경로 | 용도 |
-| --- | --- |
-| `configs/` | 데이터 전처리와 모델 실험 설정 |
-| `src/` | 데이터 처리, 탐지, 유사 증례 검색 모듈 |
-| `scripts/` | 전처리, 학습, 평가, 웹 데이터 내보내기 실행 스크립트 |
-| `docs/` | GitHub Pages에 배포할 정적 웹 파일 |
-
-## 참고 자료
-
-- [VinBigData Chest X-ray Abnormalities Detection](https://www.kaggle.com/competitions/vinbigdata-chest-xray-abnormalities-detection/data)
-- [GitHub Pages 공식 문서](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
+- [VinBigData Chest X-ray Abnormalities Detection](https://www.kaggle.com/competitions/vinbigdata-chest-xray-abnormalities-detection/data) · [대회 이용 조건](https://www.kaggle.com/competitions/vinbigdata-chest-xray-abnormalities-detection/rules)
+- [초기 프로젝트: xray-agent](https://github.com/GitHaewon/xray-agent)
+- [ONNX 모델 및 런타임 고지](docs/phase5-demo/NOTICE.txt)
